@@ -1,0 +1,14 @@
+# Core numerical & video processing
+numpy>=1.26
+opencv-python>=4.10
+Pillow>=10.0
+tqdm>=4.66
+
+# Embedding models & retrieval
+torch>=2.2
+torchvision>=0.17
+transformers>=4.44
+faiss-cpu>=1.8
+
+# Testing
+pytest>=8.0

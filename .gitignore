@@ -1,0 +1,65 @@
+# --- Assessment / local-only notes (keep out of public repo) ---
+AI2SEE.txt
+*.local.*
+notes/
+
+# --- Raw videos & datasets (never commit original videos) ---
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+*.m4v
+*.wmv
+*.flv
+data/*
+!data/README.md
+videos/
+
+# --- Generated indexes, embeddings, model weights, artifacts ---
+outputs/
+cache/
+artifacts/
+*.npy
+*.npz
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+*.faiss
+*.pkl
+*.joblib
+.hf_cache/
+
+# --- Secrets & environment ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets.*
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Notebooks ---
+.ipynb_checkpoints/
+
+# --- OS / Editor ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

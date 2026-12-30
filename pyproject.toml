@@ -1,0 +1,14 @@
+[project]
+name = "semantic-video-retrieval"
+version = "0.1.0"
+description = "Semantic video retrieval system with evaluation, negative-query rejection, and temporal reasoning."
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
