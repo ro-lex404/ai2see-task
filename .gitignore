@@ -1,5 +1,6 @@
 # --- Assessment / local-only notes (keep out of public repo) ---
 AI2SEE.txt
+AI2SEE_Stage_*/
 *.local.*
 notes/
 

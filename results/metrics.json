@@ -1,0 +1,58 @@
+{
+  "index": {
+    "model_name": "openai/clip-vit-base-patch32",
+    "model_revision": null,
+    "device": "cpu",
+    "torch_version": "2.11.0+cpu",
+    "transformers_version": "5.20.2",
+    "sampling_strategy": "uniform_fps",
+    "target_fps": 1.0,
+    "score_definition": "cosine similarity between L2-normalized CLIP image and text embeddings",
+    "videos": [
+      {
+        "video_id": "V1",
+        "filename": "V1.mp4",
+        "native_fps": 30.0,
+        "width": 1920,
+        "height": 1080,
+        "duration_s": 60.0,
+        "sampled_frames": 60
+      },
+      {
+        "video_id": "V2",
+        "filename": "V2.mp4",
+        "native_fps": 30.0,
+        "width": 1920,
+        "height": 1080,
+        "duration_s": 60.0,
+        "sampled_frames": 60
+      }
+    ],
+    "model_load_time_s": 9.329,
+    "decode_time_s": 13.481,
+    "encode_time_s": 9.73,
+    "indexing_time_s": 32.753,
+    "frames_processed": 120,
+    "embedding_dim": 512,
+    "dtype": "float32",
+    "embeddings_bytes": 245888,
+    "index_size_bytes": 256723
+  },
+  "search": {
+    "model_name": "openai/clip-vit-base-patch32",
+    "device": "cpu",
+    "model_load_time_s": 1.312,
+    "num_queries": 5,
+    "cold_query_ms": 75.586,
+    "warm_latencies_ms": [
+      28.478,
+      29.23,
+      30.897,
+      28.495,
+      30.861
+    ],
+    "warm_mean_ms": 29.592,
+    "warm_median_ms": 29.23,
+    "warm_p95_ms": 30.897
+  }
+}
