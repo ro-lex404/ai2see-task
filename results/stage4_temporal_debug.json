@@ -1,0 +1,162 @@
+{
+  "Q05": {
+    "raw": "Show a pedestrian walking left across the foreground after the bus and bicycle are gone.",
+    "relation": "after",
+    "target_text": "a pedestrian walking left across the foreground",
+    "anchor_text": "the bus and bicycle",
+    "candidates": [
+      {
+        "video_id": "V2",
+        "anchor_time_s": 34.0,
+        "target_time_s": 51.0,
+        "anchor_score": 0.0916,
+        "target_score": 0.1739,
+        "joint_score": 0.2655
+      },
+      {
+        "video_id": "V1",
+        "anchor_time_s": 0.0,
+        "target_time_s": 2.0,
+        "anchor_score": 0.0401,
+        "target_score": 0.12,
+        "joint_score": 0.1601
+      },
+      {
+        "video_id": "V3",
+        "anchor_time_s": 43.0,
+        "target_time_s": 53.0,
+        "anchor_score": 0.0185,
+        "target_score": 0.0926,
+        "joint_score": 0.1111
+      },
+      {
+        "video_id": "V4",
+        "anchor_time_s": 30.0,
+        "target_time_s": 33.0,
+        "anchor_score": 0.0041,
+        "target_score": 0.0909,
+        "joint_score": 0.095
+      }
+    ]
+  },
+  "Q22": {
+    "raw": "Show the bus crossing in front of the orange lift, before the cyclist appears.",
+    "relation": "before",
+    "target_text": "the bus crossing in front of the orange lift",
+    "anchor_text": "the cyclist",
+    "candidates": [
+      {
+        "video_id": "V2",
+        "anchor_time_s": 35.0,
+        "target_time_s": 20.0,
+        "anchor_score": 0.0933,
+        "target_score": 0.1342,
+        "joint_score": 0.2275
+      },
+      {
+        "video_id": "V1",
+        "anchor_time_s": 11.0,
+        "target_time_s": 2.0,
+        "anchor_score": 0.0444,
+        "target_score": 0.0405,
+        "joint_score": 0.0849
+      },
+      {
+        "video_id": "V3",
+        "anchor_time_s": 49.0,
+        "target_time_s": 39.0,
+        "anchor_score": 0.0381,
+        "target_score": 0.01,
+        "joint_score": 0.0481
+      },
+      {
+        "video_id": "V4",
+        "anchor_time_s": 14.0,
+        "target_time_s": 13.0,
+        "anchor_score": 0.0245,
+        "target_score": -0.0096,
+        "joint_score": 0.015
+      }
+    ]
+  },
+  "Q23": {
+    "raw": "After bending down over a black bag, show the customer upright again with the bag on their shoulder at the snack table.",
+    "relation": "after",
+    "target_text": "the customer upright again with the bag on their shoulder at the snack table",
+    "anchor_text": "bending down over a black bag",
+    "candidates": [
+      {
+        "video_id": "V4",
+        "anchor_time_s": 17.0,
+        "target_time_s": 19.0,
+        "anchor_score": 0.0432,
+        "target_score": 0.1206,
+        "joint_score": 0.1638
+      },
+      {
+        "video_id": "V1",
+        "anchor_time_s": 2.0,
+        "target_time_s": 50.0,
+        "anchor_score": 0.0493,
+        "target_score": 0.0834,
+        "joint_score": 0.1327
+      },
+      {
+        "video_id": "V2",
+        "anchor_time_s": 33.0,
+        "target_time_s": 48.0,
+        "anchor_score": 0.0254,
+        "target_score": 0.0595,
+        "joint_score": 0.0849
+      },
+      {
+        "video_id": "V3",
+        "anchor_time_s": 52.0,
+        "target_time_s": 53.0,
+        "anchor_score": 0.0107,
+        "target_score": 0.0574,
+        "joint_score": 0.068
+      }
+    ]
+  },
+  "Q24": {
+    "raw": "Show the dark-clothed person walking left across the open gym floor toward the drinks table after someone in light blue has arrived there.",
+    "relation": "after",
+    "target_text": "the dark-clothed person walking left across the open gym floor toward the drinks table",
+    "anchor_text": "someone in light blue",
+    "candidates": [
+      {
+        "video_id": "V3",
+        "anchor_time_s": 49.0,
+        "target_time_s": 50.0,
+        "anchor_score": 0.0279,
+        "target_score": 0.1878,
+        "joint_score": 0.2157
+      },
+      {
+        "video_id": "V4",
+        "anchor_time_s": 0.0,
+        "target_time_s": 19.0,
+        "anchor_score": 0.0404,
+        "target_score": 0.1377,
+        "joint_score": 0.1781
+      },
+      {
+        "video_id": "V2",
+        "anchor_time_s": 35.0,
+        "target_time_s": 51.0,
+        "anchor_score": 0.0532,
+        "target_score": 0.1109,
+        "joint_score": 0.1641
+      },
+      {
+        "video_id": "V1",
+        "anchor_time_s": 0.0,
+        "target_time_s": 2.0,
+        "anchor_score": 0.0011,
+        "target_score": 0.124,
+        "joint_score": 0.1251
+      }
+    ]
+  }
+}

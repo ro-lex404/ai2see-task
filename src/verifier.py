@@ -125,6 +125,22 @@ def score_with_siglip_sigmoid(
     return out
 
 
+def last_non_pad_indices(attention_mask: np.ndarray) -> list[int]:
+    """Return the index of the last non-pad token (``1``) for every row in a 2D mask.
+
+    Works identically for both left-padded and right-padded causal LM batches.
+    """
+    if attention_mask.ndim != 2:
+        raise ValueError(f"Expected 2D attention_mask, got shape {attention_mask.shape}")
+    indices: list[int] = []
+    for row in attention_mask:
+        nz = np.flatnonzero(row)
+        if nz.size == 0:
+            raise ValueError("Encountered empty attention_mask row with no valid tokens.")
+        indices.append(int(nz[-1]))
+    return indices
+
+
 class VLMVerifier:
     """Open-weights VLM visual entailment verifier using single-token Yes/No logits."""
 
@@ -140,6 +156,7 @@ class VLMVerifier:
         self.model_name = model_name
         self.max_image_width = max_image_width
         self.processor = AutoProcessor.from_pretrained(model_name)
+        self.processor.tokenizer.padding_side = "left"
 
         use_cuda = (device == "auto" and torch.cuda.is_available()) or str(device).startswith("cuda")
         load_dtype = torch.float16 if use_cuda else torch.float32
@@ -147,6 +164,7 @@ class VLMVerifier:
             model_name,
             dtype=load_dtype,
             device_map="auto" if use_cuda else None,
+            attn_implementation="sdpa",
         )
         if not use_cuda:
             self.model = self.model.to("cpu")
@@ -164,35 +182,60 @@ class VLMVerifier:
             im = im.resize((self.max_image_width, new_h), Image.Resampling.LANCZOS)
         return im
 
-    def score_frame(self, image: Image.Image, query_text: str) -> float:
-        """Return calibrated ``P(YES)`` entailment probability for ``(image, query_text)``."""
-        import torch
-
-        im = self._resize(image)
-        prompt = (
+    def _build_prompt(self, query_text: str) -> str:
+        return (
             "Carefully inspect this image. Does it clearly show ALL details requested below, "
             "including exact object types, colors, clothing, location, and actions? "
             f'Request: "{query_text}"\n'
             "Answer with a single word: Yes or No."
         )
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image", "image": im},
-                    {"type": "text", "text": prompt},
-                ],
-            }
-        ]
-        text = self.processor.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
-        )
-        inputs = self.processor(text=[text], images=[im], padding=True, return_tensors="pt")
+
+    def score_frame(self, image: Image.Image, query_text: str) -> float:
+        """Return calibrated ``P(YES)`` entailment probability for a single frame."""
+        return self.score_frames_batch([image], [query_text])[0]
+
+    def score_frames_batch(
+        self,
+        images: Sequence[Image.Image],
+        query_texts: Sequence[str],
+    ) -> list[float]:
+        """Compute calibrated ``P(YES)`` for multiple ``(image, query_text)`` pairs in one batch."""
+        import torch
+
+        if not images:
+            return []
+        if len(images) != len(query_texts):
+            raise ValueError(f"Mismatched batch lengths: {len(images)} images vs {len(query_texts)} texts")
+
+        resized = [self._resize(im) for im in images]
+        texts: list[str] = []
+        for im, qt in zip(resized, query_texts):
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": im},
+                        {"type": "text", "text": self._build_prompt(qt)},
+                    ],
+                }
+            ]
+            texts.append(
+                self.processor.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True
+                )
+            )
+
+        inputs = self.processor(text=texts, images=resized, padding=True, return_tensors="pt")
         inputs = {k: v.to(self.model.device) for k, v in inputs.items()}
+        mask_np = inputs["attention_mask"].detach().cpu().numpy()
+        last_positions = last_non_pad_indices(mask_np)
 
         with torch.inference_mode():
             outputs = self.model(**inputs)
-            last_logits = outputs.logits[0, -1].float()
-            yes_logit = float(torch.logsumexp(last_logits[self.yes_ids], dim=0).cpu().item())
-            no_logit = float(torch.logsumexp(last_logits[self.no_ids], dim=0).cpu().item())
-        return sigmoid(yes_logit - no_logit)
+            probs: list[float] = []
+            for row_i, pos in enumerate(last_positions):
+                last_logits = outputs.logits[row_i, pos].float()
+                yes_logit = float(torch.logsumexp(last_logits[self.yes_ids], dim=0).cpu().item())
+                no_logit = float(torch.logsumexp(last_logits[self.no_ids], dim=0).cpu().item())
+                probs.append(sigmoid(yes_logit - no_logit))
+        return probs

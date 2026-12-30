@@ -2,6 +2,17 @@
 
 All notable changes across assessment checkpoints are documented in this file.
 
+## [Stage 4] - 2026-12-30
+### Added
+- Generic `before`/`after` temporal query parser and `O(T)` two-pointer per-video ordered `(anchor, target)` selector (`src/temporal.py`).
+- Batched multi-candidate VLM verification (`score_frames_batch`) with `attn_implementation="sdpa"`, left-padding, and `last_non_pad_indices()` safety helper in `src/verifier.py`.
+- Synchronized GPU benchmarking flags (`--batch-verify` / `--no-batch-verify`, `--disable-temporal`, `--min-temporal-gap`, `--warm-passes`) and explicit caching-policy disclosure in `main.py`.
+- Stage 4 unit tests (`tests/test_stage4.py`) covering temporal parsing, order-reversal rejection, and left/right-padded mask indexing (14/14 total passing).
+- Final 24-query answers (`results/answers.json`, `results/stage4_answers.json`), contact sheets, synchronized baseline vs. final timing JSONs (3 warm passes × 24 = 72 queries), temporal debug JSON, and concise final report (`REPORT.md`).
+
+### Changed
+- `main.py search` now defaults to `--batch-verify` with generic temporal decomposition enabled (`Q22` fixed `NOT_FOUND → V2@20.0s`, warm median `-9.4%`: `3,795.0 ms → 3,439.0 ms`).
+
 ## [Stage 3] - 2026-12-30
 ### Added
 - Candidate selection, binary visual-entailment verification, and abstention module (`src/verifier.py`) supporting:

@@ -23,6 +23,7 @@ from src.encoder import DEFAULT_MODEL_NAME, CLIPEncoder
 from src.index_store import load_index, save_index
 from src.retriever import search_queries
 from src.sampler import discover_videos, extract_frame_at_time, get_video_info, iter_sampled_frames
+from src.temporal import parse_temporal_query, select_ordered_per_video_candidates
 from src.tiler import generate_views, parse_tile_grid
 from src.verifier import (
     DEFAULT_REJECT_THRESHOLD,
@@ -162,6 +163,97 @@ def cmd_index(args: argparse.Namespace) -> int:
     return 0
 
 
+def _sync_cuda(device: str) -> None:
+    if torch.cuda.is_available() and (device == "auto" or str(device).startswith("cuda")):
+        torch.cuda.synchronize()
+
+
+def _run_search_pass(
+    queries: list[dict[str, str]],
+    index: Any,
+    encoder: CLIPEncoder,
+    verifier_mode: str,
+    vlm_verifier: VLMVerifier | None,
+    videos_dir: Path | None,
+    frame_cache: dict[tuple[str, float], Any],
+    args: argparse.Namespace,
+    sync_device: str,
+) -> tuple[list[dict[str, Any]], list[float]]:
+    answers: list[dict[str, Any]] = []
+    latencies_ms: list[float] = []
+
+    for q in queries:
+        if "id" not in q or "text" not in q:
+            raise ValueError(f"Each query must contain 'id' and 'text', got: {q!r}")
+
+        _sync_cuda(sync_device)
+        t0 = time.perf_counter()
+
+        parsed = None if args.disable_temporal else parse_temporal_query(q["text"])
+        if parsed is not None:
+            embs = encoder.encode_texts([parsed.target_text, parsed.anchor_text])
+            cands = select_ordered_per_video_candidates(
+                index=index,
+                target_embedding=embs[0],
+                anchor_embedding=embs[1],
+                relation=parsed.relation,
+                min_gap_s=args.min_temporal_gap,
+                max_candidates=args.max_candidates,
+                global_weight=args.global_weight,
+            )
+            verify_text = parsed.target_text
+        else:
+            q_emb = encoder.encode_texts([q["text"]])[0]
+            cands = select_per_video_candidates(
+                index=index,
+                query_embedding=q_emb,
+                top_per_video=args.top_per_video,
+                max_candidates=args.max_candidates,
+                global_weight=args.global_weight,
+            )
+            verify_text = q["text"]
+
+        if verifier_mode == "vlm":
+            assert vlm_verifier is not None and videos_dir is not None
+            images = []
+            for c in cands:
+                vid = str(c["video_id"])
+                t_s = float(c["time_s"])
+                key = (vid, t_s)
+                if key not in frame_cache:
+                    frame_cache[key] = extract_frame_at_time(find_video_file(videos_dir, vid), t_s)
+                images.append(frame_cache[key])
+
+            if args.batch_verify:
+                probs = vlm_verifier.score_frames_batch(images, [verify_text] * len(images))
+            else:
+                probs = [vlm_verifier.score_frame(im, verify_text) for im in images]
+            scored = [{**c, "verify_score": p} for c, p in zip(cands, probs)]
+        else:
+            if "logit_scale" in index.meta and "logit_bias" in index.meta:
+                logit_scale = float(index.meta["logit_scale"])
+                logit_bias = float(index.meta["logit_bias"])
+            elif hasattr(encoder.model, "logit_scale") and hasattr(encoder.model, "logit_bias"):
+                logit_scale = float(encoder.model.logit_scale.detach().float().cpu().item())
+                logit_bias = float(encoder.model.logit_bias.detach().float().cpu().item())
+            else:
+                raise RuntimeError("SigLIP logit_scale/logit_bias unavailable for --verifier siglip")
+            scored = score_with_siglip_sigmoid(cands, logit_scale=logit_scale, logit_bias=logit_bias)
+
+        ans = apply_rejection(
+            query_id=q["id"],
+            scored_candidates=scored,
+            threshold=args.reject_threshold,
+            score_key="verify_score",
+        )
+        _sync_cuda(sync_device)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        latencies_ms.append(round(elapsed_ms, 3))
+        answers.append(ans)
+
+    return answers, latencies_ms
+
+
 def cmd_search(args: argparse.Namespace) -> int:
     index_dir = Path(args.index)
     queries_path = Path(args.queries)
@@ -215,59 +307,33 @@ def cmd_search(args: argparse.Namespace) -> int:
             )
 
         frame_cache: dict[tuple[str, float], Any] = {}
+        sync_dev = vlm_verifier.device if vlm_verifier is not None else encoder.device
+
+        # Cold first query (includes first decode + first model execution; no frame cache hit).
+        cold_ms = 0.0
+        if args.warmup > 0:
+            _, cold_lats = _run_search_pass(
+                queries[:1], index, encoder, verifier_mode, vlm_verifier, videos_dir, frame_cache, args, sync_dev
+            )
+            cold_ms = cold_lats[0]
+            for _ in range(args.warmup - 1):
+                _run_search_pass(
+                    queries, index, encoder, verifier_mode, vlm_verifier, videos_dir, frame_cache, args, sync_dev
+                )
+
+        # Measure warm_passes full passes of the query list (individual query timings).
         answers = []
         latencies_ms: list[float] = []
-        cold_ms = 0.0
-
-        for qi, q in enumerate(queries):
-            if "id" not in q or "text" not in q:
-                raise ValueError(f"Each query must contain 'id' and 'text', got: {q!r}")
-
-            t0 = time.perf_counter()
-            q_emb = encoder.encode_texts([q["text"]])[0]
-            cands = select_per_video_candidates(
-                index=index,
-                query_embedding=q_emb,
-                top_per_video=args.top_per_video,
-                max_candidates=args.max_candidates,
-                global_weight=args.global_weight,
+        passes = max(1, int(args.warm_passes))
+        for _ in range(passes):
+            pass_answers, pass_lats = _run_search_pass(
+                queries, index, encoder, verifier_mode, vlm_verifier, videos_dir, frame_cache, args, sync_dev
             )
+            answers = pass_answers
+            latencies_ms.extend(pass_lats)
 
-            if verifier_mode == "vlm":
-                assert vlm_verifier is not None and videos_dir is not None
-                scored = []
-                for c in cands:
-                    vid = str(c["video_id"])
-                    t_s = float(c["time_s"])
-                    key = (vid, t_s)
-                    if key not in frame_cache:
-                        frame_cache[key] = extract_frame_at_time(find_video_file(videos_dir, vid), t_s)
-                    prob = vlm_verifier.score_frame(frame_cache[key], q["text"])
-                    scored.append({**c, "verify_score": prob})
-            else:
-                if "logit_scale" in index.meta and "logit_bias" in index.meta:
-                    logit_scale = float(index.meta["logit_scale"])
-                    logit_bias = float(index.meta["logit_bias"])
-                elif hasattr(encoder.model, "logit_scale") and hasattr(encoder.model, "logit_bias"):
-                    logit_scale = float(encoder.model.logit_scale.detach().float().cpu().item())
-                    logit_bias = float(encoder.model.logit_bias.detach().float().cpu().item())
-                else:
-                    raise RuntimeError(
-                        "SigLIP logit_scale/logit_bias unavailable for --verifier siglip"
-                    )
-                scored = score_with_siglip_sigmoid(cands, logit_scale=logit_scale, logit_bias=logit_bias)
-
-            ans = apply_rejection(
-                query_id=q["id"],
-                scored_candidates=scored,
-                threshold=args.reject_threshold,
-                score_key="verify_score",
-            )
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            if qi == 0:
-                cold_ms = elapsed_ms
-            latencies_ms.append(round(elapsed_ms, 3))
-            answers.append(ans)
+        if args.warmup == 0 and latencies_ms:
+            cold_ms = latencies_ms[0]
 
         sorted_lat = sorted(latencies_ms)
         p95_idx = min(len(sorted_lat) - 1, int(round(0.95 * (len(sorted_lat) - 1))))
@@ -275,10 +341,20 @@ def cmd_search(args: argparse.Namespace) -> int:
             "verifier": verifier_mode,
             "verifier_model": args.verifier_model if verifier_mode == "vlm" else model_name,
             "verifier_load_time_s": round(verifier_load_s, 3),
+            "batch_verify": bool(args.batch_verify),
+            "temporal_enabled": not bool(args.disable_temporal),
+            "min_temporal_gap_s": args.min_temporal_gap,
             "reject_threshold": args.reject_threshold,
             "top_per_video": args.top_per_video,
             "max_candidates": args.max_candidates,
+            "caching_policy": (
+                "in-memory decoded frame cache keyed by (video_id, time_s); "
+                "query embeddings and VLM verification are recomputed on every query (no query-answer cache)"
+            ),
+            "warmup_passes": args.warmup,
+            "warm_passes": passes,
             "num_queries": len(queries),
+            "num_timed_warm_queries": len(latencies_ms),
             "cold_query_ms": round(cold_ms, 3),
             "warm_latencies_ms": latencies_ms,
             "warm_mean_ms": round(statistics.mean(latencies_ms), 3) if latencies_ms else 0.0,
@@ -410,6 +486,29 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=8,
         help="Maximum total candidates verified per query (default: 8)",
+    )
+    p_search.add_argument(
+        "--batch-verify",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Verify all candidate frames for a query in one batched VLM forward pass (default: True)",
+    )
+    p_search.add_argument(
+        "--disable-temporal",
+        action="store_true",
+        help="Disable generic before/after temporal decomposition (for baseline comparisons)",
+    )
+    p_search.add_argument(
+        "--min-temporal-gap",
+        type=float,
+        default=0.5,
+        help="Minimum separation in seconds between anchor and target frames (default: 0.5)",
+    )
+    p_search.add_argument(
+        "--warm-passes",
+        type=int,
+        default=1,
+        help="Number of full query passes measured after warm-up (default: 1)",
     )
     p_search.add_argument("--device", default="auto", help="Torch device: auto, cpu, or cuda")
     p_search.add_argument("--warmup", type=int, default=1, help="Number of warm-up queries before timing")

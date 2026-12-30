@@ -2,6 +2,18 @@
 
 A concise log of key agent-assisted decisions and verification checks (private chat transcripts omitted).
 
+## Stage 4 — Temporal Reasoning, Batched Verification & Final Benchmark
+
+- **Instruction:** Support event-order queries across `V1–V4` and all 24 public queries (`all_public.json`), measure one optimization apples-to-apples (3 warm passes after 1 warm-up, GPU synchronized, caching disclosed), include two timestamped failure analyses, and produce a concise ≤2-page report with accepted/changed/rejected AI decisions.
+- **Checks Run:**
+  1. Visually checked `Q21–Q24` ground truth in `V2–V4` before coding and verified `14/14` unit tests (`python -m pytest -v`), including order-reversal and left/right-padded mask index checks.
+  2. Ran baseline (`--no-batch-verify --disable-temporal`) and final (`--batch-verify`, temporal ON) back-to-back on the exact same Kaggle T4 GPU, shared 240-frame `SigLIP-SO400M-384` index (`67.14s`, `1.13 MB`), `all_public.json`, `max_image_width=1024`, and `torch.cuda.synchronize()` across 1 warm-up + 3 full warm passes (`72` timed queries each).
+  3. Audited `stage4_temporal_debug.json` and `stage4_contact_sheet.png`: caught `Q23`'s wrong SigLIP anchor (`V4@17.0s → 19.0s` instead of bending at `V4@30–35s`) and disclosed the cold-HF-download vs warm-cache difference in `verifier_load_time_s` (`45.97s` vs `5.92s`).
+- **Decision (Accepted / Changed / Rejected Summary):**
+  - **Accepted:** `SigLIP-SO400M-384` + `Qwen2.5-VL-3B-Instruct` single-token `Yes/No` verifier (`4/4` hard negatives rejected, `Q11` recovered) and batched verification (`-9.4%` warm median, `-21.6%` cold start, score parity within `±0.008`).
+  - **Changed:** Replaced global top-`K` with per-video top-1 selection, added SigLIP `padding="max_length"`, added `last_non_pad_indices()` for safe left-padded VLM batching, and added generic `before`/`after` two-pointer ordering (`Q22` fixed `NOT_FOUND → V2@20.0s`).
+  - **Rejected:** Defaulting to `2×3` overlapping spatial tiling on top of `SigLIP-384` (`6.9×` encode time, `7.0×` index size, regressed `Q12`/`Q13` in Stage 2 ablation).
+
 ## Stage 3 — Negative Queries, Calibration & VLM Verification
 
 - **Instruction:** Save the frozen Stage 2 baseline results on `V1–V4` and `Q01–Q20`, implement a principled `NOT_FOUND` rejection strategy, identify a calibration subset vs. held-out examples, and report false matches rejected vs. genuine matches lost.
