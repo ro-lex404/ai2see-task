@@ -1,0 +1,466 @@
+{
+  "calibration_ids": [
+    "Q02",
+    "Q04",
+    "Q06",
+    "Q07",
+    "Q14",
+    "Q16"
+  ],
+  "heldout_ids": [
+    "Q01",
+    "Q03",
+    "Q05",
+    "Q08",
+    "Q09",
+    "Q10",
+    "Q11",
+    "Q12",
+    "Q13",
+    "Q15",
+    "Q17",
+    "Q18",
+    "Q19",
+    "Q20"
+  ],
+  "ground_truth_negatives": [
+    "Q14",
+    "Q16",
+    "Q18",
+    "Q20"
+  ],
+  "selected_vlm_model": "Qwen/Qwen2.5-VL-3B-Instruct",
+  "vlm_decision_threshold": 0.5,
+  "threshold_selection_note": "Natural un-tuned Bayes boundary P(YES) >= 0.50 (logit(YES) >= logit(NO)). Also falls inside the calibration-set separation gap [Q16=0.1097, Q06=0.5927].",
+  "siglip_native_params": {
+    "logit_scale": 4.72147,
+    "exp_logit_scale": 112.3329,
+    "logit_bias": -16.54642
+  },
+  "siglip_best_calib_cosine_threshold": 0.12,
+  "vlm_timing_cuda": {
+    "load_time_s": 44.669,
+    "mean_verify_ms_per_frame": 1092.17,
+    "total_eval_s_80_candidates": 116.18
+  },
+  "evaluation": {
+    "calibration_6": [
+      {
+        "rule": "baseline_no_rejection",
+        "pos_kept": "4/4",
+        "pos_lost": [],
+        "neg_rejected": "0/2",
+        "neg_false_accepts": [
+          "Q14",
+          "Q16"
+        ]
+      },
+      {
+        "rule": "siglip_cosine>=0.12",
+        "pos_kept": "3/4",
+        "pos_lost": [
+          "Q06"
+        ],
+        "neg_rejected": "1/2",
+        "neg_false_accepts": [
+          "Q16"
+        ]
+      },
+      {
+        "rule": "siglip_native_sigmoid>=0.50",
+        "pos_kept": "1/4",
+        "pos_lost": [
+          "Q04",
+          "Q06",
+          "Q07"
+        ],
+        "neg_rejected": "1/2",
+        "neg_false_accepts": [
+          "Q16"
+        ]
+      },
+      {
+        "rule": "qwen2.5_vl_3b_p_yes>=0.50",
+        "pos_kept": "3/4",
+        "pos_lost": [
+          "Q07"
+        ],
+        "neg_rejected": "2/2",
+        "neg_false_accepts": []
+      }
+    ],
+    "heldout_14": [
+      {
+        "rule": "baseline_no_rejection",
+        "pos_kept": "12/12",
+        "pos_lost": [],
+        "neg_rejected": "0/2",
+        "neg_false_accepts": [
+          "Q18",
+          "Q20"
+        ]
+      },
+      {
+        "rule": "siglip_cosine>=0.12",
+        "pos_kept": "9/12",
+        "pos_lost": [
+          "Q15",
+          "Q17",
+          "Q19"
+        ],
+        "neg_rejected": "0/2",
+        "neg_false_accepts": [
+          "Q18",
+          "Q20"
+        ]
+      },
+      {
+        "rule": "siglip_native_sigmoid>=0.50",
+        "pos_kept": "6/12",
+        "pos_lost": [
+          "Q08",
+          "Q11",
+          "Q13",
+          "Q15",
+          "Q17",
+          "Q19"
+        ],
+        "neg_rejected": "1/2",
+        "neg_false_accepts": [
+          "Q18"
+        ]
+      },
+      {
+        "rule": "qwen2.5_vl_3b_p_yes>=0.50",
+        "pos_kept": "11/12",
+        "pos_lost": [
+          "Q13"
+        ],
+        "neg_rejected": "2/2",
+        "neg_false_accepts": []
+      }
+    ],
+    "all_20": [
+      {
+        "rule": "baseline_no_rejection",
+        "pos_kept": "16/16",
+        "pos_lost": [],
+        "neg_rejected": "0/4",
+        "neg_false_accepts": [
+          "Q14",
+          "Q16",
+          "Q18",
+          "Q20"
+        ]
+      },
+      {
+        "rule": "siglip_cosine>=0.12",
+        "pos_kept": "12/16",
+        "pos_lost": [
+          "Q06",
+          "Q15",
+          "Q17",
+          "Q19"
+        ],
+        "neg_rejected": "1/4",
+        "neg_false_accepts": [
+          "Q16",
+          "Q18",
+          "Q20"
+        ]
+      },
+      {
+        "rule": "siglip_native_sigmoid>=0.50",
+        "pos_kept": "7/16",
+        "pos_lost": [
+          "Q04",
+          "Q06",
+          "Q07",
+          "Q08",
+          "Q11",
+          "Q13",
+          "Q15",
+          "Q17",
+          "Q19"
+        ],
+        "neg_rejected": "2/4",
+        "neg_false_accepts": [
+          "Q16",
+          "Q18"
+        ]
+      },
+      {
+        "rule": "qwen2.5_vl_3b_p_yes>=0.50",
+        "pos_kept": "14/16",
+        "pos_lost": [
+          "Q07",
+          "Q13"
+        ],
+        "neg_rejected": "4/4",
+        "neg_false_accepts": []
+      }
+    ]
+  },
+  "per_query_signals": {
+    "Q01": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V1@41.0s",
+      "siglip_cos": 0.1933,
+      "siglip_prob": 0.99431,
+      "siglip_z": 1.752,
+      "vlm_top1_p_yes": 0.9497,
+      "vlm_best4": "V1@41.0s",
+      "vlm_best4_p_yes": 0.9497,
+      "final_status": "FOUND",
+      "explanation": null
+    },
+    "Q02": {
+      "gt": "POS",
+      "split": "calibration",
+      "siglip_top1": "V2@18.0s",
+      "siglip_cos": 0.196,
+      "siglip_prob": 0.9958,
+      "siglip_z": 2.858,
+      "vlm_top1_p_yes": 0.9208,
+      "vlm_best4": "V2@18.0s",
+      "vlm_best4_p_yes": 0.9208,
+      "final_status": "FOUND",
+      "explanation": null
+    },
+    "Q03": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V2@34.0s",
+      "siglip_cos": 0.1867,
+      "siglip_prob": 0.98815,
+      "siglip_z": 3.123,
+      "vlm_top1_p_yes": 0.8903,
+      "vlm_best4": "V2@34.0s",
+      "vlm_best4_p_yes": 0.8903,
+      "final_status": "FOUND",
+      "explanation": null
+    },
+    "Q04": {
+      "gt": "POS",
+      "split": "calibration",
+      "siglip_top1": "V1@27.0s",
+      "siglip_cos": 0.1332,
+      "siglip_prob": 0.17025,
+      "siglip_z": 1.967,
+      "vlm_top1_p_yes": 0.8962,
+      "vlm_best4": "V1@27.0s",
+      "vlm_best4_p_yes": 0.8962,
+      "final_status": "FOUND",
+      "explanation": null
+    },
+    "Q05": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V2@57.0s",
+      "siglip_cos": 0.1593,
+      "siglip_prob": 0.7941,
+      "siglip_z": 2.822,
+      "vlm_top1_p_yes": 0.637,
+      "vlm_best4": "V2@57.0s",
+      "vlm_best4_p_yes": 0.637,
+      "final_status": "FOUND",
+      "explanation": "Yes. The image shows a pedestrian walking left across the foreground after the bus and bicycle are gone."
+    },
+    "Q06": {
+      "gt": "POS",
+      "split": "calibration",
+      "siglip_top1": "V1@51.0s",
+      "siglip_cos": 0.0677,
+      "siglip_prob": 0.00013,
+      "siglip_z": 2.081,
+      "vlm_top1_p_yes": 0.5927,
+      "vlm_best4": "V1@51.0s",
+      "vlm_best4_p_yes": 0.5927,
+      "final_status": "FOUND",
+      "explanation": null
+    },
+    "Q07": {
+      "gt": "POS",
+      "split": "calibration",
+      "siglip_top1": "V2@3.0s",
+      "siglip_cos": 0.1241,
+      "siglip_prob": 0.06868,
+      "siglip_z": 1.953,
+      "vlm_top1_p_yes": 0.0927,
+      "vlm_best4": "V2@3.0s",
+      "vlm_best4_p_yes": 0.0927,
+      "final_status": "NOT_FOUND",
+      "explanation": null
+    },
+    "Q08": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V3@46.0s",
+      "siglip_cos": 0.1338,
+      "siglip_prob": 0.1799,
+      "siglip_z": 1.473,
+      "vlm_top1_p_yes": 0.8267,
+      "vlm_best4": "V3@46.0s",
+      "vlm_best4_p_yes": 0.8267,
+      "final_status": "FOUND",
+      "explanation": "Yes. The image shows silver drink dispensers on a table near the gym bleachers."
+    },
+    "Q09": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V4@57.0s",
+      "siglip_cos": 0.1854,
+      "siglip_prob": 0.9864,
+      "siglip_z": 1.931,
+      "vlm_top1_p_yes": 0.8706,
+      "vlm_best4": "V4@57.0s",
+      "vlm_best4_p_yes": 0.8706,
+      "final_status": "FOUND",
+      "explanation": null
+    },
+    "Q10": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V3@49.0s",
+      "siglip_cos": 0.1851,
+      "siglip_prob": 0.98593,
+      "siglip_z": 1.982,
+      "vlm_top1_p_yes": 0.8333,
+      "vlm_best4": "V3@49.0s",
+      "vlm_best4_p_yes": 0.8333,
+      "final_status": "FOUND",
+      "explanation": "Yes. The person in a red top is visible standing on the wooden gym floor to the left of the entire block of chairs."
+    },
+    "Q11": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V1@2.0s",
+      "siglip_cos": 0.1275,
+      "siglip_prob": 0.09737,
+      "siglip_z": 2.236,
+      "vlm_top1_p_yes": 0.1259,
+      "vlm_best4": "V4@33.0s",
+      "vlm_best4_p_yes": 0.6077,
+      "final_status": "FOUND",
+      "explanation": "No. The image does not show a person in a black jacket, green shoes, or a high bun bending over a bag on the floor."
+    },
+    "Q12": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V3@52.0s",
+      "siglip_cos": 0.1629,
+      "siglip_prob": 0.85161,
+      "siglip_z": 1.51,
+      "vlm_top1_p_yes": 0.5195,
+      "vlm_best4": "V3@52.0s",
+      "vlm_best4_p_yes": 0.5195,
+      "final_status": "FOUND",
+      "explanation": "No. The image does not show anyone in light blue reaching toward the drinks on the table next to the gym bleachers."
+    },
+    "Q13": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V4@13.0s",
+      "siglip_cos": 0.1367,
+      "siglip_prob": 0.23392,
+      "siglip_z": 2.135,
+      "vlm_top1_p_yes": 0.4417,
+      "vlm_best4": "V4@13.0s",
+      "vlm_best4_p_yes": 0.4417,
+      "final_status": "NOT_FOUND",
+      "explanation": "No. The image does not show a person in a blue shirt getting up from a chair behind the snack table."
+    },
+    "Q14": {
+      "gt": "NEG",
+      "split": "calibration",
+      "siglip_top1": "V3@49.0s",
+      "siglip_cos": 0.1165,
+      "siglip_prob": 0.03044,
+      "siglip_z": 2.056,
+      "vlm_top1_p_yes": 0.0063,
+      "vlm_best4": "V3@49.0s",
+      "vlm_best4_p_yes": 0.0063,
+      "final_status": "NOT_FOUND",
+      "explanation": "No. The image does not show any cyclists or any activity related to cycling."
+    },
+    "Q15": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V1@4.0s",
+      "siglip_cos": 0.0866,
+      "siglip_prob": 0.0011,
+      "siglip_z": 1.696,
+      "vlm_top1_p_yes": 0.9124,
+      "vlm_best4": "V1@4.0s",
+      "vlm_best4_p_yes": 0.9124,
+      "final_status": "FOUND",
+      "explanation": "Yes. The small freestanding sign on a slim black pole beside the pale wall in the waiting room is visible in the image."
+    },
+    "Q16": {
+      "gt": "NEG",
+      "split": "calibration",
+      "siglip_top1": "V2@21.0s",
+      "siglip_cos": 0.163,
+      "siglip_prob": 0.85388,
+      "siglip_z": 2.107,
+      "vlm_top1_p_yes": 0.1097,
+      "vlm_best4": "V2@21.0s",
+      "vlm_best4_p_yes": 0.1097,
+      "final_status": "NOT_FOUND",
+      "explanation": "No, the image does not show a bright yellow school bus driving past the parked cars. The bus in the image is white and blue, not yellow."
+    },
+    "Q17": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V1@22.0s",
+      "siglip_cos": 0.0592,
+      "siglip_prob": 5e-05,
+      "siglip_z": 1.553,
+      "vlm_top1_p_yes": 0.8652,
+      "vlm_best4": "V1@22.0s",
+      "vlm_best4_p_yes": 0.8652,
+      "final_status": "FOUND",
+      "explanation": "Yes. The image shows a light-colored handbag on a black bench beside a seated person wearing a light top."
+    },
+    "Q18": {
+      "gt": "NEG",
+      "split": "heldout",
+      "siglip_top1": "V4@51.0s",
+      "siglip_cos": 0.1567,
+      "siglip_prob": 0.74268,
+      "siglip_z": 1.836,
+      "vlm_top1_p_yes": 0.0233,
+      "vlm_best4": "V4@51.0s",
+      "vlm_best4_p_yes": 0.0233,
+      "final_status": "NOT_FOUND",
+      "explanation": "No. The image does not show any person wearing a bright yellow motorcycle helmet."
+    },
+    "Q19": {
+      "gt": "POS",
+      "split": "heldout",
+      "siglip_top1": "V4@18.0s",
+      "siglip_cos": 0.0975,
+      "siglip_prob": 0.00369,
+      "siglip_z": 1.542,
+      "vlm_top1_p_yes": 0.6442,
+      "vlm_best4": "V4@18.0s",
+      "vlm_best4_p_yes": 0.6442,
+      "final_status": "FOUND",
+      "explanation": "No. The image does not show the exchange across the snack table as the customer in dark sunglasses reaches toward the seller."
+    },
+    "Q20": {
+      "gt": "NEG",
+      "split": "heldout",
+      "siglip_top1": "V1@26.0s",
+      "siglip_cos": 0.1238,
+      "siglip_prob": 0.06653,
+      "siglip_z": 2.005,
+      "vlm_top1_p_yes": 0.007,
+      "vlm_best4": "V1@26.0s",
+      "vlm_best4_p_yes": 0.007,
+      "final_status": "NOT_FOUND",
+      "explanation": "No. The image does not show any bicycles, let alone a red one, parked beside the pink bench in the waiting room."
+    }
+  }
+}

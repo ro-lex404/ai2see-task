@@ -2,6 +2,15 @@
 
 A concise log of key agent-assisted decisions and verification checks (private chat transcripts omitted).
 
+## Stage 3 — Negative Queries, Calibration & VLM Verification
+
+- **Instruction:** Save the frozen Stage 2 baseline results on `V1–V4` and `Q01–Q20`, implement a principled `NOT_FOUND` rejection strategy, identify a calibration subset vs. held-out examples, and report false matches rejected vs. genuine matches lost.
+- **Checks Run:**
+  1. Audited `Q14–Q20` directly in `V1–V4` crops (`Q14, Q16, Q18, Q20` absent/attribute-mismatch hard negatives; `Q15, Q17, Q19` genuine subtle/small positives).
+  2. Ran frozen Stage 2 (`SigLIP-SO400M-384`, `1×1`, `1.0 FPS`) plus native SigLIP `logit_scale`/`logit_bias` diagnostics and `Qwen/Qwen2.5-VL-3B-Instruct` single-token `Yes`/`No` probing on Kaggle T4×2. Confirmed pure SigLIP cosine (`>=0.12` tuned on calibration set) only rejected `1/4` negatives while losing `4/16` positives (`0/2` held-out negatives rejected!), and native SigLIP sigmoid (`>=0.50`) only rejected `2/4` negatives while losing `9/16` positives (`Q16=0.8539`, `Q18=0.7427` false accepts).
+  3. Visually inspected `Q11` (`V4@33s`), `Q19` (`V4@18s`), and `Q16` (`V2@21s`) crops alongside VLM explanations, and verified `python -m pytest -v` (`11/11` passed including `test_stage3.py`).
+- **Decision:** Adopt two-stage `SigLIP-SO400M-384` (per-video top-1, capped at `--max-candidates 8`) → `Qwen/Qwen2.5-VL-3B-Instruct` single-token `P(YES) >= 0.50` (un-tuned natural Bayes boundary). Achieved **`4/4` hard negatives rejected (2/2 calibration, 2/2 held-out)** and **`14/16` genuine positives kept (`Q07` tiny hydrant & `Q13` post-rise lost)** while fixing **`Q11`** (`V1@2s` → `V4@33s`). Kept `--verifier siglip` and `--verifier none` for CPU fallback and reproducibility, and documented borderline `Q12` and persistent `Q10` left/right confusion honestly.
+
 ## Stage 2 — Error Analysis, 2×2 Ablation & Regression Audit
 
 - **Instruction:** Run the frozen Stage 1 baseline on `V1–V4` and `Q01–Q13` before editing code, inspect misses in the original footage, predict an improvement, run a controlled evaluation comparing before/after frames, check regressions and compute cost, and add an automated test for an investigated failure.

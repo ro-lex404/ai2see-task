@@ -3,8 +3,8 @@
 An iterative natural-language video retrieval system built across four engineering checkpoints:
 
 1. **Stage 1 — Semantic video retrieval:** uniform 1.0 FPS CLIP `ViT-B/32` baseline, disk-backed index, and `Q05` error analysis
-2. **Stage 2 — Small objects and interactions:** controlled 2×2 ablation (`CLIP ViT-B/32` vs `SigLIP-SO400M-384` × `1×1` global vs `2×3` overlapping tiles), before/after comparison, regression & cost audit
-3. **Stage 3 — Negative queries:** *pending*
+2. **Stage 2 — Small objects and interactions:** controlled 2×2 ablation (`CLIP ViT-B/32` vs `SigLIP-SO400M-384` × `1×1` global vs `2×3` overlapping tiles), promoted `SigLIP-SO400M-384` `1×1`
+3. **Stage 3 — Negative queries & abstention:** two-stage retrieve-then-verify (`SigLIP-SO400M-384` per-video top-1 → `Qwen/Qwen2.5-VL-3B-Instruct` single-token `Yes/No` entailment verifier), calibrated & held-out evaluation across `Q01–Q20`
 4. **Stage 4 — Temporal reasoning and optimization:** *pending*
 
 > Original assessment MP4s, local embeddings, model weights, and secrets are intentionally excluded from version control (see [`.gitignore`](.gitignore)).
@@ -30,72 +30,93 @@ python main.py index --videos videos --out index
 python main.py search --index index --queries queries.json --out answers.json
 ```
 
-Default Stage 2 configuration: `google/siglip-so400m-patch14-384`, `1.0 FPS`, `1×1` global view (with `--model`, `--tiles`, `--tile-overlap`, and `--global-weight` flags available to reproduce Stage 1 or any ablation).
+Output format:
+- Genuine match: `{"id": "Q15", "status": "FOUND", "video_id": "V1", "time_s": 4.0, "score": 0.9124}`
+- Rejected query: `{"id": "Q16", "status": "NOT_FOUND"}`
 
-Optional flags for `index`: `--fps` (default `1.0`), `--model`, `--tiles` (`<rows>x<cols>`, default `1x1`), `--tile-overlap` (default `0.15`), `--global-weight` (default `0.5`), `--batch-size` (default `16`), `--device` (`auto`/`cpu`/`cuda`).
+Optional flags for `index`: `--fps` (default `1.0`), `--model` (`google/siglip-so400m-patch14-384`), `--tiles` (`<rows>x<cols>`, default `1x1`), `--tile-overlap` (default `0.15`), `--global-weight` (default `0.5`), `--batch-size` (default `16`), `--device` (`auto`/`cpu`/`cuda`).
 
-Optional flags for `search`: `--videos <dir> --contact-sheet <path.png>`, `--metrics-out <path.json>`, `--global-weight <float>`, `--warmup <n>` (default `1`).
-
-`search` loads the saved `embeddings.npy` + `metadata.json` index from disk without re-indexing or requiring access to the original videos (videos are only read when `--contact-sheet` is requested).
+Optional flags for `search`:
+- `--verifier` (`vlm` default | `siglip` fast native sigmoid | `none` Stage 2 always-`FOUND`)
+- `--verifier-model` (`Qwen/Qwen2.5-VL-3B-Instruct`), `--reject-threshold` (`0.5`), `--top-per-video` (`1`), `--max-candidates` (`8`)
+- `--videos <dir>` (optional override; falls back to `videos_dir` stored in `index/metadata.json`, and gracefully falls back to `--verifier siglip` with a warning if video files are unavailable)
+- `--contact-sheet <path.png>`, `--metrics-out <path.json>`, `--global-weight <float>`, `--warmup <n>`
 
 ## Score Meaning
 
-- For single-view (`1×1`) indexes: cosine similarity between L2-normalized text and frame embeddings (`[-1.0, 1.0]`). Note that **CLIP** and **SigLIP** live on different cosine scales (`SigLIP` scores are lower numerically, e.g., `0.07–0.20` vs CLIP's `0.22–0.31`) and are **not** probabilities — compare scores relative to candidates from the same model.
-- For multi-view tiled indexes (`--tiles RxC`): `score = global_weight * cosine(global) + (1 - global_weight) * max_tile(cosine(tile))`.
+- With `--verifier vlm` (Stage 3 default): `score` is the calibrated single-token **visual entailment probability** $P(\text{YES}) = \sigma(\text{logsumexp}(\text{logits}_{\text{Yes}}) - \text{logsumexp}(\text{logits}_{\text{No}}))$ from `Qwen/Qwen2.5-VL-3B-Instruct` on the selected candidate frame. Queries below `threshold` (default `0.50`) return `NOT_FOUND`.
+- With `--verifier siglip`: native SigLIP sigmoid probability $\sigma(\exp(\text{logit\_scale}) \cdot \cos + \text{logit\_bias})$.
+- With `--verifier none`: raw L2-normalized cosine similarity (or blended `global_weight * global + (1 - global_weight) * max_tile` for tiled indexes).
 
 ---
 
-## Stage 2 — Small Objects, Attributes, and Interactions (`V1–V4`, `Q01–Q13`)
+## Stage 3 — Negative Queries & Abstention (`V1–V4`, `Q01–Q20`)
 
-### 1. Frozen Baseline Diagnosis (Before Any Code Changes)
+### 1. Problem & Ground Truth Audit (`Q14–Q20`)
 
-Running the unmodified Stage 1 baseline (`openai/clip-vit-base-patch32`, `1.0 FPS`, `1×1` full-frame) across all four clips (`V1–V4`, 240 frames) and all 13 queries (`Q01–Q13`) yielded **`8 / 13` visual matches** (4/5 on `Q01–Q05`, 4/8 on `Q06–Q13`):
+Visual inspection of `V1–V4` established 4 hard negatives and 3 genuine subtle positives among the new queries (16 positives and 4 negatives overall):
 
-- **Baseline misses:**
-  - `Q05` (`V2 @ 19.0s` — bus still present instead of pedestrian walking left at `V2 ~40–58s`)
-  - `Q08` (**wrong video:** `V4 @ 12.0s` hallway snack table instead of `V3`'s left-edge silver drink dispensers near the gym bleachers)
-  - `Q11` (**wrong video:** `V1 @ 4.0s` waiting room instead of `V4 @ 30–35s`, woman in black jacket, green shoes, and high bun bending over a bag on the floor)
-  - `Q12` (**wrong moment:** `V3 @ 8.0s` empty drink table instead of `V3 @ 45–55s` where the person in light blue reaches toward the drinks)
-  - `Q13` (**wrong moment:** `V4 @ 58.0s`, 48s too late — zoomed inspection showed the woman in blue is seated at `0–5s`, **rising around `7–12s`**, and standing from `15–58s`)
-- **Hypothesis (recorded before ablation):** `CLIP ViT-B/32` downscales `1920×1080` (`V4`: `1920×1072`) frames to `224×224` with center-cropping, wiping out small/edge targets (`V3`'s left-edge drink table, `V4`'s narrow hallway corridor surrounded by ~45% blank wall/ceiling) and letting static backgrounds dominate global pooling. Upgrading to a higher-resolution stronger backbone (`google/siglip-so400m-patch14-384`) and/or overlapping `2×3` spatial tiling (preserving edges and blending `global_weight * global + (1 - global_weight) * max_tile`) should recover `Q08`, `Q11`, `Q12`, and `Q13`.
+- **Hard negatives (`NOT_FOUND`):**
+  - `Q14`: *"cyclist riding across the wooden floor of the gym"* (cross-video trap: cyclist in `V2`, gym in `V3`)
+  - `Q16`: *"bright yellow school bus driving past parked cars"* (attribute swap: `V2` has a **white/blue coach bus**)
+  - `Q18`: *"person in locker-lined hallway wearing bright yellow motorcycle helmet"* (missing object in `V4`)
+  - `Q20`: *"red bicycle parked beside pink bench in waiting room"* (cross-video trap: pink bench in `V1`, bicycle in `V2`)
+- **Genuine positives (`FOUND`):**
+  - `Q15`: small freestanding sign on slim black pole beside pale wall (`V1`)
+  - `Q17`: light-colored handbag on black bench beside seated person in light top (`V1`)
+  - `Q19`: customer in dark sunglasses reaching toward seller across snack table (`V4`, visible around `18s` / `38s`)
 
-### 2. Controlled 2×2 Factorial Ablation
+### 2. Why Pure Dual-Encoder Thresholds Fail
 
-All runs indexed the exact same 4 clips at `1.0 FPS` (`240` unique frames). `index` and `search` ran in separate subprocesses.
+Running the frozen Stage 2 baseline (`google/siglip-so400m-patch14-384`, `1×1`, `1.0 FPS`) on `Q01–Q20` showed severe overlap between hard negatives and genuine small-object positives (full per-query table in [`results/stage3_calibration_summary.json`](results/stage3_calibration_summary.json)):
 
-| Config | Model (HF revision) | Views | Device | Index Size | Encode / Total Time | Warm Query (mean / p95) | Visual Match (`Q01–Q13`) |
-|---|---|---|---|---|---|---|---|
-| **`A0` (Baseline)** | `openai/clip-vit-base-patch32` (`null` on Stage 1 code) | `240` (`1×1`) | CPU | `512.7 KB` | `21.1s` / `57.6s` | `32.6` / `36.5 ms` | **`8 / 13`** |
-| **`A1` (Tiling only)** | `openai/clip-vit-base-patch32` (`3d74acf9...`) | `1,680` (`2×3`, `gw=0.5`) | T4 CUDA | `3.62 MB` | `10.5s` / `43.3s` | `17.9` / `17.7 ms` | **`8 / 13`** (+`Q08`, −`Q01`) |
-| **`A2` (Selected Winner)** | **`google/siglip-so400m-patch14-384`** (`9fdffc58...`) | `240` (`1×1`) | T4 CUDA | **`1.13 MB`** | `15.5s` / `62.6s` | **`24.1` / `25.4 ms`** | **`11 / 13`**\* |
-| **`A3` (Backbone + Tiling)** | `google/siglip-so400m-patch14-384` (`9fdffc58...`) | `1,680` (`2×3`, `gw=0.5`) | T4 CUDA | `7.92 MB` | `107.3s` / `132.6s` | `28.1` / `29.0 ms` | **`10 / 13`**\* |
+- Hard negative **`Q16`** (*yellow school bus*) scored **`cos=0.1630` / native `sigP=0.8539` / `z=2.11`**, **higher than 9 of 16 real positives**.
+- Hard negative **`Q18`** (*yellow motorcycle helmet*) scored **`cos=0.1567` / `sigP=0.7427`**.
+- Genuine positives **`Q17`** (`cos=0.0592`, `sigP=0.0001`), **`Q06`** (`0.0677`, `0.0001`), **`Q15`** (`0.0866`, `0.0011`), and **`Q19`** (`0.0975`, `0.0037`) all scored far lower.
+- `z-score` also failed (`Q14=2.06`, `Q16=2.11`, `Q20=2.00` exceeded `Q01=1.75`, `Q08=1.47`, `Q12=1.51`, `Q15=1.70`, `Q17=1.55`).
 
-*\*`A2` gets 10 clear matches + `Q13` at `V4 @ 13.0s` (just finished standing up by the chair, ~2–3s after mid-rise at `10s`, vs baseline `58.0s`).*
+### 3. Rejection Rule & Calibration / Held-Out Split
 
-**Key findings & negative result on `2×3` tiling:**
-1. **`SigLIP-SO400M-384` (`1×1`, `A2`)** fixed **`Q05`** (`V2@19s` → `V2@57s`), **`Q08`** (`V4@12s` → `V3@46s`), and **`Q12`** (`V3@8s` → `V3@52s`), and shifted **`Q13`** from `V4@58s` → `V4@13s`.
-2. **Naive uniform `2×3` tiling hurt when stacked on `SigLIP-384` (`A3`):** it cost **6.9× encode time** (`107.3s` vs `15.5s`) and **7.0× disk size** (`7.92 MB` vs `1.13 MB`), while regressing `Q12` (`V3@52s` → `V3@39s`, walking toward table instead of at it), `Q13` (`V4@13s` → `V4@1s`, still seated), and `Q06` (partially occluded frame).
-3. **Pure `max_tile` (`gw=0.0`) lost scene context:** in the `global_weight` sweep inside [`results/stage2_ablation_summary.json`](results/stage2_ablation_summary.json), setting `gw ≤ 0.35` regressed `Q05` back to the white bus (`V2@18s`) and `Q12` back to the wrong video (`V4@9s` snack table, dropping `"gym bleachers"` context).
-4. **Tiling kept as an opt-in flag (`--tiles 2x3`)** rather than enabled by default, because the measured ablation showed `SigLIP-384` global alone strictly dominates on accuracy, index size, and speed.
+- **Two-stage architecture (`src/verifier.py`):**
+  1. `SigLIP-SO400M-384` retrieves **top-1 frame per video** (4 candidates for `V1–V4`, bounded by `--max-candidates 8`).
+  2. `Qwen/Qwen2.5-VL-3B-Instruct` runs a **single forward pass** per candidate with a domain-agnostic prompt (*"Does it clearly show ALL details requested below, including exact object types, colors, clothing, location, and actions? Answer Yes or No."*), computing $P(\text{YES})$ from `logsumexp` of Yes vs. No token logits.
+  3. Highest-$P(\text{YES})$ candidate is returned as `FOUND` if $P(\text{YES}) \ge 0.50$, otherwise `NOT_FOUND`.
+- **Threshold selection (no overfitting):** **`τ = 0.50`** is the natural un-tuned Bayes boundary (`logit(YES) >= logit(NO)`). We still split the 20 queries into a disjoint **6-query calibration subset** (`Q02, Q04, Q06, Q07` pos + `Q14, Q16` neg) and **14-query held-out evaluation set** (`12` pos + `Q18, Q20` neg) to benchmark against tuned SigLIP cosine (`τ = 0.12`, best balanced accuracy on calibration) and native SigLIP sigmoid (`τ = 0.50`).
 
-### 3. Before vs. After Comparison (`A0` vs. `A2`)
+| Method | Calibration (6): Pos Kept / Neg Rej | Held-Out (14): Pos Kept / Neg Rej | **All 20: False Matches Rejected** | **All 20: Genuine Kept (Lost)** |
+|---|---|---|---|---|
+| **Stage 2 Baseline** (always `FOUND`) | `4/4` / `0/2` | `12/12` / `0/2` | `0 / 4` (0%) | `16 / 16` (`0` — no abstention) |
+| **SigLIP raw cosine** (`>= 0.12`, calib-tuned) | `3/4` / `1/2` | `9/12` / `0/2` | `1 / 4` (25%) | `12 / 16` (`4` lost: `Q06, Q15, Q17, Q19`) |
+| **SigLIP native sigmoid** (`>= 0.50`) | `1/4` / `1/2` | `6/12` / `1/2` | `2 / 4` (50%) | `7 / 16` (`9` lost) |
+| **`SigLIP` → `Qwen2.5-VL-3B` `P(YES) >= 0.50`** | **`3/4` / `2/2`** | **`11/12` / `2/2`** | **`4 / 4` (100%)** | **`14 / 16` (`2` lost: `Q07, Q13`)** |
 
-![Stage 2 Before vs After Comparison](results/stage2_comparison.png)
+### 4. Visual Comparison & Honest Limitations
 
-### 4. Regressions, Remaining Failures, and Cost
+![Stage 3 Before vs After Comparison](results/stage3_comparison.png)
 
-- **Regression on earlier query `Q10`:** *"red top standing on the wooden gym floor to the left of the entire block of chairs"* — `A0`/`A1` (`CLIP ViT-B/32`) returned `V3 @ 0.0s` (correctly **to the left** of the chairs). `A2`/`A3` (`SigLIP-384`) returned `V3 @ 49.0s` / `51.0s`, where the red-top person is **behind** the chairs. Left/right spatial-preposition binding remains weak even in SigLIP.
-- **Persistent failure on `Q11`:** *"black jacket, green shoes and a high bun bending over a bag on the floor"* — **all four configs** returned `V1` (crowded waiting room with multiple black jackets and bags) instead of `V4 @ 30–35s`. Solving multi-attribute fine-grained queries inside a narrow dark corridor likely requires **person-detector-cropped embeddings** or **two-stage VLM reranking** rather than uniform grid crops.
-- **Earlier queries `Q01–Q04`:** zero regressions in `A2` (`V1@41s`, `V2@18s`, `V2@34s`, `V1@27s`). `Q05` improved from `V2@19s` (bus) → `V2@57s` (pedestrian), though without explicit temporal ordering constraints yet (Stage 4).
-- **Cost tradeoff (`A0` → `A2`):** embedding dim grows `512 → 1152` (`float32`), raising disk size **2.2×** (`512.7 KB → 1.13 MB`), warm CUDA query latency is **`24.1 ms`**, and `SigLIP-SO400M` model load is larger/slower on CPU than `ViT-B/32` — **worth it** for the +3 query jump and because SigLIP's sigmoid pretraining also helps Stage 3 calibration.
+- **Hard-negative rejections (with VLM rationale):**
+  - `Q14`: `P=0.0063` — *"does not show any cyclists or any activity related to cycling."*
+  - `Q16`: `P=0.1097` — *"The bus in the image is white and blue, not yellow."*
+  - `Q18`: `P=0.0233` — *"does not show any person wearing a bright yellow motorcycle helmet."*
+  - `Q20`: `P=0.0070` — *"does not show any bicycles, let alone a red one, parked beside the pink bench."*
+- **Bonus retrieval fix on `Q11`:** Per-video top-1 reranking **rejected** SigLIP's wrong #1 (`V1@2.0s`, `P=0.1259`) and **recovered `V4@33.0s` (`P=0.6077`)** — the actual woman in black jacket, green shoes, and high bun bending over the bag!
+- **Two genuine matches lost (honest tradeoff):**
+  - `Q07` (`V2@3.0s`, tiny distant fire hydrant, `P=0.0927`): resized to 1024px wide, the ~15px far-left hydrant is too small for confident verification.
+  - `Q13` (`V4@13.0s`, getting up from chair, `P=0.4417`): rejected honestly because `V4@13s` is 2–3s *after* mid-rise (`V4@10s`).
+- **Remaining subtle caveats:** On `Q12` (`V3@52s`), single-token `P(YES)=0.5195` is borderline (free-form explanation started with `"No."`), and on `Q10` (`V3@49s`), `Qwen2.5-VL-3B` still accepted the red-top person behind the chairs (`P=0.8333`), confirming left/right spatial confusion persists.
+- **Compute cost (Kaggle T4×2):** `Qwen2.5-VL-3B-Instruct` load `44.67s`, single-token verification **`1,092 ms/frame`** (~`4.4s/query` across 4 per-video candidates, total `116.18s` across 80 candidates including explanation generations). Compared to Stage 2's `23.0 ms/query`, Stage 3 trades ~4.4s per query for eliminating 100% of hard-negative false accepts while recovering `Q11`. Fast zero-extra-model fallback remains available via `--verifier siglip`.
 
-*(Baseline outputs: [`results/stage2_baseline_answers.json`](results/stage2_baseline_answers.json), [`results/stage2_baseline_contact_sheet.png`](results/stage2_baseline_contact_sheet.png), [`results/stage2_baseline_metrics.json`](results/stage2_baseline_metrics.json). Selected `A2` outputs: [`results/stage2_answers.json`](results/stage2_answers.json), [`results/stage2_contact_sheet.png`](results/stage2_contact_sheet.png), [`results/stage2_metrics.json`](results/stage2_metrics.json).)*
+*(Artifacts: [`results/stage3_baseline_answers.json`](results/stage3_baseline_answers.json), [`results/stage3_baseline_contact_sheet.png`](results/stage3_baseline_contact_sheet.png), [`results/stage3_baseline_metrics.json`](results/stage3_baseline_metrics.json), [`results/stage3_answers.json`](results/stage3_answers.json), [`results/stage3_contact_sheet.png`](results/stage3_contact_sheet.png), [`results/stage3_calibration_summary.json`](results/stage3_calibration_summary.json).)*
 
 ---
+
+## Stage 2 — Small Objects & Interactions Summary (`V1–V4`, `Q01–Q13`)
+
+Controlled 2×2 ablation (`{CLIP ViT-B/32, SigLIP-SO400M-384} × {1×1 global, 2×3 overlapping tiles}`) promoted **`google/siglip-so400m-patch14-384` `1×1`** (`8/13 → 11/13`, `1.13 MB` index, `24.1 ms` warm CUDA latency). Rejected `2×3` tiling as default (negative result: `6.9×` encode time / `7.0×` index size, regressed `Q12`/`Q13`, low `global_weight` lost scene context on `Q05`/`Q12`). Full comparison in [`results/stage2_comparison.png`](results/stage2_comparison.png) and [`results/stage2_ablation_summary.json`](results/stage2_ablation_summary.json).
 
 ## Stage 1 — Initial Baseline Summary (`V1–V2`, `Q01–Q05`)
 
-Recorded on Kaggle CPU (`openai/clip-vit-base-patch32`, `1.0 FPS`, `120` frames, `250.7 KB` index, `32.75s` index time, `29.6 ms` warm mean latency): 4/5 visual matches (`Q01–Q04`), with `Q05` failing (`V2 @ 19.0s`, score `0.2218` during bus pass vs `0.2018` at `V2 @ 55.0s` pedestrian). Preserved in [`results/answers.json`](results/answers.json), [`results/contact_sheet.png`](results/contact_sheet.png), and [`results/metrics.json`](results/metrics.json).
+Uniform `1.0 FPS` `openai/clip-vit-base-patch32` on Kaggle CPU (`120` frames, `250.7 KB` index, `32.75s` index time, `29.6 ms` warm mean latency): `4/5` visual matches (`Q05` bag-of-words failure at `V2@19.0s`). Preserved in [`results/answers.json`](results/answers.json), [`results/contact_sheet.png`](results/contact_sheet.png), and [`results/metrics.json`](results/metrics.json).
 
 ---
 
@@ -110,11 +131,13 @@ Recorded on Kaggle CPU (`openai/clip-vit-base-patch32`, `1.0 FPS`, `120` frames,
 │   ├── encoder.py           # CLIP & SigLIP dual-encoder wrapper (L2-norm, revision lookup, fp16 autocast)
 │   ├── index_store.py       # NumPy + JSON disk index with validation checks
 │   ├── retriever.py         # Exact cosine similarity search, global/tile blending, latency profiling
-│   └── contact_sheet.py     # Labeled PNG contact sheet renderer
+│   ├── verifier.py          # Per-video candidate selection, SigLIP sigmoid, Qwen2.5-VL-3B Yes/No verifier
+│   └── contact_sheet.py     # Labeled PNG contact sheet renderer (FOUND frames & NOT_FOUND cards)
 ├── tests/
 │   ├── test_baseline.py     # Stage 1 unit tests (no weight downloads)
-│   └── test_stage2.py       # Stage 2 tiling & small-object regression tests
-├── results/                 # Stage 1 & Stage 2 answers, contact sheets, comparison, metrics
+│   ├── test_stage2.py       # Stage 2 tiling & small-object regression tests
+│   └── test_stage3.py       # Stage 3 schema, rejection, & per-video rerank tests
+├── results/                 # Stage 1, 2, & 3 answers, contact sheets, comparisons, calibration & metrics
 ├── AGENT_LOG.md             # Concise engineering decision & verification log
 ├── CHANGELOG.md             # Checkpoint change history
 ├── pyproject.toml
@@ -127,15 +150,15 @@ Recorded on Kaggle CPU (`openai/clip-vit-base-patch32`, `1.0 FPS`, `120` frames,
 python -m pytest -v
 ```
 
-All **8** unit tests pass without downloading model weights, including a regression test simulating the `Q08`/`Q11`/`Q12` small-edge-object failure mode (where global-only scoring picks a distractor while blended global + max-tile recovers the edge target, and global context breaks ties when local tiles match equally).
+All **11** unit tests pass without downloading model weights.
 
 ## Checkpoints
 
 | Stage | Summary | Result | Commit |
 |---|---|---|---|
-| Stage 1 | Uniform 1 FPS CLIP `ViT-B/32` baseline, disk index, contact sheet, `Q05` analysis | `4 / 5` (`V1–V2`) | `c3357f1` |
-| Stage 2 | Frozen baseline + 2×2 ablation (`CLIP/SigLIP` × `1×1/2×3`), switched default to `SigLIP-SO400M-384` `1×1` | `8 / 13` → `11 / 13` (`V1–V4`; `Q10` regressed, `Q11` still missed) | `checkpoint-2` (current) |
-| Stage 3 | *Pending* | — | — |
+| Stage 1 | Uniform 1 FPS CLIP `ViT-B/32` baseline, disk index, `Q05` analysis | `4 / 5` (`V1–V2`) | `c3357f1` |
+| Stage 2 | Frozen baseline + 2×2 ablation → `SigLIP-SO400M-384` `1×1` | `8 / 13` → `11 / 13` (`V1–V4`) | `fb49cb7` |
+| Stage 3 | Per-video top-1 `SigLIP` → `Qwen2.5-VL-3B` `P(YES) >= 0.50` verifier | `4 / 4` neg rej, `14 / 16` pos kept (`Q11` fixed!) | `checkpoint-3` (current) |
 | Stage 4 | *Pending* | — | — |
 
 ## Dataset Attribution

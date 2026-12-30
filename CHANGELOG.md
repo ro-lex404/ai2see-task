@@ -2,6 +2,21 @@
 
 All notable changes across assessment checkpoints are documented in this file.
 
+## [Stage 3] - 2026-12-30
+### Added
+- Candidate selection, binary visual-entailment verification, and abstention module (`src/verifier.py`) supporting:
+  - Per-video top-1 candidate selection capped by `--max-candidates` (prevents distractor videos from crowding out true clips while bounding latency).
+  - `Qwen/Qwen2.5-VL-3B-Instruct` single-token `Yes`/`No` `logsumexp` entailment scoring (`--verifier vlm`, default).
+  - Native SigLIP calibrated sigmoid fallback (`--verifier siglip`) using `logit_scale` and `logit_bias` stored during indexing.
+  - Exact `{"id", "status": "NOT_FOUND"}` output schema for rejected queries.
+- `NOT_FOUND` card rendering in `src/contact_sheet.py`.
+- Stage 3 unit tests (`tests/test_stage3.py`) covering exact `FOUND`/`NOT_FOUND` schemas, monotonic SigLIP sigmoid calibration, and per-video reranking recovery (`Q11`-style case).
+- Stage 3 frozen baseline results, updated results, calibration vs. held-out evaluation JSON, contact sheet, and before/after visual comparison (`results/stage3_*`).
+
+### Changed
+- `main.py index` now records `videos_dir` and native SigLIP `logit_scale`/`logit_bias` in `index/metadata.json`.
+- `main.py search` defaults to `--verifier vlm --reject-threshold 0.5 --top-per-video 1 --max-candidates 8` (with `--verifier siglip` and `--verifier none` retained for fast CPU fallback and Stage 2 reproduction).
+
 ## [Stage 2] - 2026-12-30
 ### Added
 - Opt-in overlapping spatial tiling module (`src/tiler.py`) preserving all four frame edges alongside the full-frame `global` view.

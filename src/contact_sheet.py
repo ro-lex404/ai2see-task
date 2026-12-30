@@ -88,6 +88,18 @@ def build_contact_sheet(
             )
         else:
             header = f"{qid}  |  {status}"
+            draw.rectangle(
+                [x0 + 12, y0 + header_height + 12, x0 + tile_width - 12, y0 + tile_height - 12],
+                fill=(48, 28, 32),
+                outline=(170, 72, 82),
+                width=2,
+            )
+            draw.text(
+                (x0 + tile_width // 2 - 70, y0 + header_height + img_height // 2 - 12),
+                "NOT FOUND",
+                fill=(245, 130, 140),
+                font=title_font,
+            )
 
         draw.text((x0 + 12, y0 + 10), header, fill=(245, 245, 248), font=title_font)
 

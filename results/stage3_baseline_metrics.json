@@ -1,0 +1,101 @@
+{
+  "index": {
+    "model_name": "google/siglip-so400m-patch14-384",
+    "model_revision": "9fdffc58afc957d1a03a25b10dba0329ab15c2a3",
+    "device": "cuda",
+    "torch_version": "2.11.0+cu130",
+    "transformers_version": "5.20.2",
+    "sampling_strategy": "uniform_fps",
+    "target_fps": 1.0,
+    "tile_grid": "1x1",
+    "tile_overlap": 0.15,
+    "views_per_frame": 1,
+    "global_weight": 0.5,
+    "unique_frames_processed": 240,
+    "score_definition": "cosine similarity between L2-normalized text and frame embeddings",
+    "videos": [
+      {
+        "video_id": "V1",
+        "filename": "V1.mp4",
+        "native_fps": 30.0,
+        "width": 1920,
+        "height": 1080,
+        "duration_s": 60.0,
+        "sampled_frames": 60,
+        "views_indexed": 60
+      },
+      {
+        "video_id": "V2",
+        "filename": "V2.mp4",
+        "native_fps": 30.0,
+        "width": 1920,
+        "height": 1080,
+        "duration_s": 60.0,
+        "sampled_frames": 60,
+        "views_indexed": 60
+      },
+      {
+        "video_id": "V3",
+        "filename": "V3.mp4",
+        "native_fps": 30.0,
+        "width": 1920,
+        "height": 1080,
+        "duration_s": 60.0,
+        "sampled_frames": 60,
+        "views_indexed": 60
+      },
+      {
+        "video_id": "V4",
+        "filename": "V4.mp4",
+        "native_fps": 30.0,
+        "width": 1920,
+        "height": 1072,
+        "duration_s": 60.0,
+        "sampled_frames": 60,
+        "views_indexed": 60
+      }
+    ],
+    "model_load_time_s": 28.09,
+    "decode_time_s": 20.796,
+    "encode_time_s": 16.5,
+    "indexing_time_s": 65.634,
+    "frames_processed": 240,
+    "embedding_dim": 1152,
+    "dtype": "float32",
+    "embeddings_bytes": 1106048,
+    "index_size_bytes": 1133878
+  },
+  "search": {
+    "model_name": "google/siglip-so400m-patch14-384",
+    "device": "cuda",
+    "model_load_time_s": 2.646,
+    "num_queries": 20,
+    "global_weight": 0.5,
+    "cold_query_ms": 202.472,
+    "warm_latencies_ms": [
+      25.601,
+      25.219,
+      25.15,
+      24.256,
+      24.108,
+      24.152,
+      24.327,
+      24.091,
+      24.073,
+      24.109,
+      24.188,
+      22.322,
+      20.858,
+      20.933,
+      20.943,
+      20.606,
+      20.533,
+      20.413,
+      23.232,
+      20.823
+    ],
+    "warm_mean_ms": 22.997,
+    "warm_median_ms": 24.082,
+    "warm_p95_ms": 25.219
+  }
+}

@@ -22,8 +22,17 @@ from src.contact_sheet import build_contact_sheet
 from src.encoder import DEFAULT_MODEL_NAME, CLIPEncoder
 from src.index_store import load_index, save_index
 from src.retriever import search_queries
-from src.sampler import discover_videos, get_video_info, iter_sampled_frames
+from src.sampler import discover_videos, extract_frame_at_time, get_video_info, iter_sampled_frames
 from src.tiler import generate_views, parse_tile_grid
+from src.verifier import (
+    DEFAULT_REJECT_THRESHOLD,
+    DEFAULT_VERIFIER_MODEL,
+    VLMVerifier,
+    apply_rejection,
+    find_video_file,
+    score_with_siglip_sigmoid,
+    select_per_video_candidates,
+)
 
 
 def cmd_index(args: argparse.Namespace) -> int:
@@ -114,6 +123,7 @@ def cmd_index(args: argparse.Namespace) -> int:
         "model_name": encoder.model_name,
         "model_revision": encoder.model_revision,
         "device": encoder.device,
+        "videos_dir": str(videos_dir.resolve()),
         "torch_version": torch.__version__,
         "transformers_version": transformers.__version__,
         "sampling_strategy": "uniform_fps",
@@ -137,6 +147,11 @@ def cmd_index(args: argparse.Namespace) -> int:
         "encode_time_s": round(encode_time_s, 3),
         "indexing_time_s": round(total_time_s, 3),
     }
+
+    # Capture native SigLIP calibration parameters when available.
+    if hasattr(encoder.model, "logit_scale") and hasattr(encoder.model, "logit_bias"):
+        meta["logit_scale"] = round(float(encoder.model.logit_scale.detach().float().cpu().item()), 6)
+        meta["logit_bias"] = round(float(encoder.model.logit_bias.detach().float().cpu().item()), 6)
 
     saved = save_index(out_dir=out_dir, embeddings=embeddings, frames=all_views, meta=meta)
     print(
@@ -162,38 +177,142 @@ def cmd_search(args: argparse.Namespace) -> int:
     encoder = CLIPEncoder(model_name=model_name, device=args.device)
     load_time_s = time.perf_counter() - t_load0
 
-    answers, latency_stats = search_queries(
-        index=index,
-        encoder=encoder,
-        queries=queries,
-        warmup=args.warmup,
-        global_weight=args.global_weight,
-    )
+    verifier_mode = args.verifier
+    videos_dir: Path | None = Path(args.videos) if args.videos else None
+    if videos_dir is None and index.meta.get("videos_dir"):
+        candidate_dir = Path(str(index.meta["videos_dir"]))
+        if candidate_dir.exists():
+            videos_dir = candidate_dir
+
+    if verifier_mode == "vlm" and videos_dir is None:
+        print(
+            "WARNING: --videos not provided and recorded videos_dir is unavailable; "
+            "falling back to --verifier siglip.",
+            file=sys.stderr,
+        )
+        verifier_mode = "siglip"
+
+    verifier_load_s = 0.0
+    vlm_verifier: VLMVerifier | None = None
+    if verifier_mode == "none":
+        answers, latency_stats = search_queries(
+            index=index,
+            encoder=encoder,
+            queries=queries,
+            warmup=args.warmup,
+            global_weight=args.global_weight,
+        )
+    else:
+        import statistics
+
+        if verifier_mode == "vlm":
+            t_v0 = time.perf_counter()
+            vlm_verifier = VLMVerifier(model_name=args.verifier_model, device=args.device)
+            verifier_load_s = time.perf_counter() - t_v0
+            print(
+                f"Loaded VLM verifier {args.verifier_model} on {vlm_verifier.device} "
+                f"in {verifier_load_s:.2f}s"
+            )
+
+        frame_cache: dict[tuple[str, float], Any] = {}
+        answers = []
+        latencies_ms: list[float] = []
+        cold_ms = 0.0
+
+        for qi, q in enumerate(queries):
+            if "id" not in q or "text" not in q:
+                raise ValueError(f"Each query must contain 'id' and 'text', got: {q!r}")
+
+            t0 = time.perf_counter()
+            q_emb = encoder.encode_texts([q["text"]])[0]
+            cands = select_per_video_candidates(
+                index=index,
+                query_embedding=q_emb,
+                top_per_video=args.top_per_video,
+                max_candidates=args.max_candidates,
+                global_weight=args.global_weight,
+            )
+
+            if verifier_mode == "vlm":
+                assert vlm_verifier is not None and videos_dir is not None
+                scored = []
+                for c in cands:
+                    vid = str(c["video_id"])
+                    t_s = float(c["time_s"])
+                    key = (vid, t_s)
+                    if key not in frame_cache:
+                        frame_cache[key] = extract_frame_at_time(find_video_file(videos_dir, vid), t_s)
+                    prob = vlm_verifier.score_frame(frame_cache[key], q["text"])
+                    scored.append({**c, "verify_score": prob})
+            else:
+                if "logit_scale" in index.meta and "logit_bias" in index.meta:
+                    logit_scale = float(index.meta["logit_scale"])
+                    logit_bias = float(index.meta["logit_bias"])
+                elif hasattr(encoder.model, "logit_scale") and hasattr(encoder.model, "logit_bias"):
+                    logit_scale = float(encoder.model.logit_scale.detach().float().cpu().item())
+                    logit_bias = float(encoder.model.logit_bias.detach().float().cpu().item())
+                else:
+                    raise RuntimeError(
+                        "SigLIP logit_scale/logit_bias unavailable for --verifier siglip"
+                    )
+                scored = score_with_siglip_sigmoid(cands, logit_scale=logit_scale, logit_bias=logit_bias)
+
+            ans = apply_rejection(
+                query_id=q["id"],
+                scored_candidates=scored,
+                threshold=args.reject_threshold,
+                score_key="verify_score",
+            )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            if qi == 0:
+                cold_ms = elapsed_ms
+            latencies_ms.append(round(elapsed_ms, 3))
+            answers.append(ans)
+
+        sorted_lat = sorted(latencies_ms)
+        p95_idx = min(len(sorted_lat) - 1, int(round(0.95 * (len(sorted_lat) - 1))))
+        latency_stats = {
+            "verifier": verifier_mode,
+            "verifier_model": args.verifier_model if verifier_mode == "vlm" else model_name,
+            "verifier_load_time_s": round(verifier_load_s, 3),
+            "reject_threshold": args.reject_threshold,
+            "top_per_video": args.top_per_video,
+            "max_candidates": args.max_candidates,
+            "num_queries": len(queries),
+            "cold_query_ms": round(cold_ms, 3),
+            "warm_latencies_ms": latencies_ms,
+            "warm_mean_ms": round(statistics.mean(latencies_ms), 3) if latencies_ms else 0.0,
+            "warm_median_ms": round(statistics.median(latencies_ms), 3) if latencies_ms else 0.0,
+            "warm_p95_ms": round(sorted_lat[p95_idx], 3) if sorted_lat else 0.0,
+        }
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(answers, indent=2) + "\n", encoding="utf-8")
 
+    found_count = sum(1 for a in answers if a["status"] == "FOUND")
     print(
         f"Searched {len(queries)} queries against {len(index.frames)} indexed views "
-        f"(model={model_name}, device={encoder.device}, load={load_time_s:.2f}s, "
-        f"global_weight={latency_stats['global_weight']}, "
-        f"cold={latency_stats['cold_query_ms']:.1f}ms, "
+        f"(model={model_name}, verifier={verifier_mode}, device={encoder.device}, "
+        f"found={found_count}/{len(answers)}, load={load_time_s:.2f}s, "
         f"warm_mean={latency_stats['warm_mean_ms']:.1f}ms, "
         f"warm_p95={latency_stats['warm_p95_ms']:.1f}ms)"
     )
     for ans in answers:
-        print(
-            f"  {ans['id']}: {ans['status']} -> {ans['video_id']} @ "
-            f"{ans['time_s']:.2f}s (score={ans['score']:.4f})"
-        )
+        if ans["status"] == "FOUND":
+            print(
+                f"  {ans['id']}: FOUND -> {ans['video_id']} @ "
+                f"{ans['time_s']:.2f}s (score={ans['score']:.4f})"
+            )
+        else:
+            print(f"  {ans['id']}: NOT_FOUND")
 
     if args.contact_sheet:
-        if not args.videos:
+        if videos_dir is None:
             raise ValueError("--videos is required when generating --contact-sheet")
         cs_path = build_contact_sheet(
             answers=answers,
             queries=queries,
-            videos_dir=Path(args.videos),
+            videos_dir=videos_dir,
             out_path=Path(args.contact_sheet),
         )
         print(f"Saved contact sheet to {cs_path}")
@@ -262,6 +381,35 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="Override global vs max-tile score weight (defaults to index metadata)",
+    )
+    p_search.add_argument(
+        "--verifier",
+        choices=("vlm", "siglip", "none"),
+        default="vlm",
+        help="Negative-query rejection verifier: vlm (default), siglip, or none",
+    )
+    p_search.add_argument(
+        "--verifier-model",
+        default=DEFAULT_VERIFIER_MODEL,
+        help="Open-weights VLM verifier model ID (for --verifier vlm)",
+    )
+    p_search.add_argument(
+        "--reject-threshold",
+        type=float,
+        default=DEFAULT_REJECT_THRESHOLD,
+        help="Minimum verification probability to return FOUND (default: 0.5)",
+    )
+    p_search.add_argument(
+        "--top-per-video",
+        type=int,
+        default=1,
+        help="Top candidates per video passed to verifier (default: 1)",
+    )
+    p_search.add_argument(
+        "--max-candidates",
+        type=int,
+        default=8,
+        help="Maximum total candidates verified per query (default: 8)",
     )
     p_search.add_argument("--device", default="auto", help="Torch device: auto, cpu, or cuda")
     p_search.add_argument("--warmup", type=int, default=1, help="Number of warm-up queries before timing")
