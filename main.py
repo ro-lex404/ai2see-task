@@ -23,11 +23,13 @@ from src.encoder import DEFAULT_MODEL_NAME, CLIPEncoder
 from src.index_store import load_index, save_index
 from src.retriever import search_queries
 from src.sampler import discover_videos, get_video_info, iter_sampled_frames
+from src.tiler import generate_views, parse_tile_grid
 
 
 def cmd_index(args: argparse.Namespace) -> int:
     videos_dir = Path(args.videos)
     out_dir = Path(args.out)
+    tile_rows, tile_cols = parse_tile_grid(args.tiles)
 
     videos = discover_videos(videos_dir)
     print(f"Found {len(videos)} video(s) in {videos_dir}")
@@ -35,11 +37,15 @@ def cmd_index(args: argparse.Namespace) -> int:
     t_start = time.perf_counter()
     encoder = CLIPEncoder(model_name=args.model, device=args.device)
     t_model_load = time.perf_counter() - t_start
-    print(f"Loaded {encoder.model_name} on device={encoder.device} in {t_model_load:.2f}s")
+    print(
+        f"Loaded {encoder.model_name} on device={encoder.device} "
+        f"(tiles={tile_rows}x{tile_cols}, overlap={args.tile_overlap}) in {t_model_load:.2f}s"
+    )
 
     all_embeddings: list[np.ndarray] = []
-    all_frames: list[dict[str, Any]] = []
+    all_views: list[dict[str, Any]] = []
     video_summaries: list[dict[str, Any]] = []
+    total_sampled_frames = 0
     decode_time_s = 0.0
     encode_time_s = 0.0
 
@@ -61,20 +67,28 @@ def cmd_index(args: argparse.Namespace) -> int:
         if not sampled:
             raise RuntimeError(f"Zero frames sampled from {video_path}")
 
+        view_images = []
+        view_meta = []
+        for f in sampled:
+            for view in generate_views(f.image, rows=tile_rows, cols=tile_cols, overlap=args.tile_overlap):
+                view_images.append(view.image)
+                view_meta.append(
+                    {
+                        "video_id": f.video_id,
+                        "frame_idx": f.frame_idx,
+                        "time_s": f.time_s,
+                        "tile_id": view.tile_id,
+                    }
+                )
+
         t_enc0 = time.perf_counter()
-        emb = encoder.encode_images([f.image for f in sampled], batch_size=args.batch_size)
+        emb = encoder.encode_images(view_images, batch_size=args.batch_size)
         t_enc = time.perf_counter() - t_enc0
         encode_time_s += t_enc
 
         all_embeddings.append(emb)
-        for f in sampled:
-            all_frames.append(
-                {
-                    "video_id": f.video_id,
-                    "frame_idx": f.frame_idx,
-                    "time_s": f.time_s,
-                }
-            )
+        all_views.extend(view_meta)
+        total_sampled_frames += len(sampled)
         video_summaries.append(
             {
                 "video_id": video_id,
@@ -84,15 +98,17 @@ def cmd_index(args: argparse.Namespace) -> int:
                 "height": int(info["height"]),
                 "duration_s": float(info["duration_s"]),
                 "sampled_frames": len(sampled),
+                "views_indexed": len(view_meta),
             }
         )
         print(
-            f"  {video_id}: {len(sampled)} frames sampled "
+            f"  {video_id}: {len(sampled)} frames -> {len(view_meta)} views "
             f"(decode={t_dec:.2f}s, encode={t_enc:.2f}s)"
         )
 
     embeddings = np.vstack(all_embeddings).astype(np.float32, copy=False)
     total_time_s = time.perf_counter() - t_start
+    views_per_frame = 1 if (tile_rows == 1 and tile_cols == 1) else (1 + tile_rows * tile_cols)
 
     meta = {
         "model_name": encoder.model_name,
@@ -102,7 +118,19 @@ def cmd_index(args: argparse.Namespace) -> int:
         "transformers_version": transformers.__version__,
         "sampling_strategy": "uniform_fps",
         "target_fps": args.fps,
-        "score_definition": "cosine similarity between L2-normalized CLIP image and text embeddings",
+        "tile_grid": f"{tile_rows}x{tile_cols}",
+        "tile_overlap": args.tile_overlap,
+        "views_per_frame": views_per_frame,
+        "global_weight": args.global_weight,
+        "unique_frames_processed": total_sampled_frames,
+        "score_definition": (
+            "cosine similarity between L2-normalized text and frame embeddings"
+            if views_per_frame == 1
+            else (
+                "weighted sum global_weight * cosine(global) + "
+                "(1 - global_weight) * max_tile(cosine(tile))"
+            )
+        ),
         "videos": video_summaries,
         "model_load_time_s": round(t_model_load, 3),
         "decode_time_s": round(decode_time_s, 3),
@@ -110,9 +138,9 @@ def cmd_index(args: argparse.Namespace) -> int:
         "indexing_time_s": round(total_time_s, 3),
     }
 
-    saved = save_index(out_dir=out_dir, embeddings=embeddings, frames=all_frames, meta=meta)
+    saved = save_index(out_dir=out_dir, embeddings=embeddings, frames=all_views, meta=meta)
     print(
-        f"Saved index to {out_dir} | frames={saved['frames_processed']} "
+        f"Saved index to {out_dir} | frames={total_sampled_frames} | views={saved['frames_processed']} "
         f"| dim={saved['embedding_dim']} | size={saved['index_size_bytes'] / 1024:.1f} KB "
         f"| total_time={saved['indexing_time_s']:.2f}s"
     )
@@ -125,7 +153,7 @@ def cmd_search(args: argparse.Namespace) -> int:
     out_path = Path(args.out)
 
     index = load_index(index_dir)
-    queries = json.loads(queries_path.read_text(encoding="utf-8"))
+    queries = json.loads(queries_path.read_text(encoding="utf-8-sig"))
     if not isinstance(queries, list):
         raise ValueError(f"Expected JSON array of queries in {queries_path}")
 
@@ -139,14 +167,16 @@ def cmd_search(args: argparse.Namespace) -> int:
         encoder=encoder,
         queries=queries,
         warmup=args.warmup,
+        global_weight=args.global_weight,
     )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(answers, indent=2) + "\n", encoding="utf-8")
 
     print(
-        f"Searched {len(queries)} queries against {len(index.frames)} indexed frames "
+        f"Searched {len(queries)} queries against {len(index.frames)} indexed views "
         f"(model={model_name}, device={encoder.device}, load={load_time_s:.2f}s, "
+        f"global_weight={latency_stats['global_weight']}, "
         f"cold={latency_stats['cold_query_ms']:.1f}ms, "
         f"warm_mean={latency_stats['warm_mean_ms']:.1f}ms, "
         f"warm_p95={latency_stats['warm_p95_ms']:.1f}ms)"
@@ -195,6 +225,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_index.add_argument("--out", required=True, help="Output directory for the saved index")
     p_index.add_argument("--fps", type=float, default=1.0, help="Target sampling FPS (default: 1.0)")
     p_index.add_argument("--model", default=DEFAULT_MODEL_NAME, help="Hugging Face model ID")
+    p_index.add_argument(
+        "--tiles",
+        default="1x1",
+        help="Spatial tile grid '<rows>x<cols>' in addition to global view (e.g. 1x1, 2x2, 2x3)",
+    )
+    p_index.add_argument(
+        "--tile-overlap",
+        type=float,
+        default=0.15,
+        help="Fractional overlap between adjacent tiles (default: 0.15)",
+    )
+    p_index.add_argument(
+        "--global-weight",
+        type=float,
+        default=0.5,
+        help="Default blend weight for global vs max-tile score (default: 0.5)",
+    )
     p_index.add_argument("--batch-size", type=int, default=16, help="Image encoding batch size")
     p_index.add_argument("--device", default="auto", help="Torch device: auto, cpu, or cuda")
     p_index.add_argument(
@@ -210,6 +257,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--queries", required=True, help="Path to input queries JSON")
     p_search.add_argument("--out", required=True, help="Path to output answers JSON")
     p_search.add_argument("--model", default=None, help="Override model ID (defaults to index metadata)")
+    p_search.add_argument(
+        "--global-weight",
+        type=float,
+        default=None,
+        help="Override global vs max-tile score weight (defaults to index metadata)",
+    )
     p_search.add_argument("--device", default="auto", help="Torch device: auto, cpu, or cuda")
     p_search.add_argument("--warmup", type=int, default=1, help="Number of warm-up queries before timing")
     p_search.add_argument("--videos", default=None, help="Videos directory (for --contact-sheet)")
